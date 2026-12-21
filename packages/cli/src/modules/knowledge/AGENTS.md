@@ -24,7 +24,11 @@
   the reads also include its files in `agent_files` until a migration moves
   them. With collections off, the own files are only in `agent_files`. Get
   them through `KnowledgeOwnFilesService.ownFiles` and do not read the
-  collections flag for this. The first upload creates the private collection.
+  collections flag for this. Retrieval and the mirror read
+  them through `KnowledgeOwnFileReaderService`, which uses only repositories:
+  the own files service refreshes the mirror, so the mirror cannot inject it.
+  The mirror puts them at its root, not under a slug. The first upload creates
+  the private collection.
 - **Custom MCP server files:** `KnowledgeMcpServerFileService` serves the files
   of custom MCP servers (table `knowledge_mcp_server_file`) without a sandbox.
   The mcp-servers module checks the server and the user. A server delete is
