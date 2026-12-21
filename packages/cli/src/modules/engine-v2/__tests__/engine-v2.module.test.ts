@@ -287,6 +287,11 @@ describe('EngineV2Module', () => {
 			await module.init();
 
 			expect(redisClientService.createClient).toHaveBeenCalledWith({ type: 'subscriber(n8n)' });
+			// The finish-count connection is best effort and must not exit the main.
+			expect(redisClientService.createClient).toHaveBeenCalledWith({
+				type: 'subscriber(n8n)',
+				exitOnUnreachable: false,
+			});
 			expect(subscriber.on).toHaveBeenCalledWith('message', expect.any(Function));
 			expect(webhookResponseRegistry.useReceiver).toHaveBeenCalledWith(
 				expect.any(ExecutionChannelReceiver),

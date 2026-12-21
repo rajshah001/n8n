@@ -67,7 +67,11 @@ export async function startFinishedExecutionSubscriber(
 ): Promise<{ stop(): Promise<void> }> {
 	const { RedisClientService } = await import('@n8n/backend-services');
 	const channel = await getFinishedExecutionChannelName();
-	const client = Container.get(RedisClientService).createClient({ type: 'subscriber(n8n)' });
+	// Telemetry is best effort: if Redis stays unreachable, this connection must not stop the main.
+	const client = Container.get(RedisClientService).createClient({
+		type: 'subscriber(n8n)',
+		exitOnUnreachable: false,
+	});
 
 	client.on('message', (messageChannel: string, message: string) => {
 		if (messageChannel !== channel) return;
