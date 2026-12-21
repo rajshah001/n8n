@@ -30,9 +30,12 @@ async function createChannelNameGenerator(): Promise<RedisExecutionChannelNameGe
 /**
  * One channel for the whole instance: the control plane does not know in
  * advance which executions finish, so it cannot use the channel of an execution.
+ * Pub/Sub ignores the Redis database, so the name includes it. Instances that
+ * share a Redis server and a prefix on different databases then stay apart.
  */
 async function getFinishedExecutionChannelName(): Promise<string> {
-	return `${await getChannelPrefix()}:engine-v2-execution-finished`;
+	const { db } = Container.get(GlobalConfig).queue.bull.redis;
+	return `${await getChannelPrefix()}:engine-v2-execution-finished:${db}`;
 }
 
 const finishedExecutionSchema = z.object({

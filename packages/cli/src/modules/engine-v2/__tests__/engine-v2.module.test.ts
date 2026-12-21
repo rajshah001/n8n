@@ -44,6 +44,12 @@ describe('EngineV2Module', () => {
 	let redisClientService: RedisClientService;
 	let subscriber: ReturnType<typeof mock<RedisChannelSubscriber>>;
 
+	const mockRedisConfig = (db = 0) =>
+		mockInstance(GlobalConfig, {
+			redis: mock<GlobalConfig['redis']>({ prefix: 'n8n' }),
+			queue: mock<GlobalConfig['queue']>({ bull: { redis: { db } } }),
+		});
+
 	beforeEach(() => {
 		vi.clearAllMocks();
 
@@ -61,7 +67,7 @@ describe('EngineV2Module', () => {
 		webhookResponseRegistry = mockInstance(EngineV2WebhookResponseRegistry);
 		lifecycleSubscriptions = mockInstance(EngineV2LifecycleSubscriptions);
 		subscriber = mock<RedisChannelSubscriber>();
-		mockInstance(GlobalConfig, { redis: mock<GlobalConfig['redis']>({ prefix: 'n8n' }) });
+		mockRedisConfig();
 		redisClientService = mockInstance(RedisClientService, {
 			toValidPrefix: (prefix: string) => prefix,
 			createClient: vi.fn(() => subscriber) as unknown as RedisClientService['createClient'],
@@ -320,7 +326,7 @@ describe('EngineV2Module', () => {
 		});
 
 		describe('finished executions', () => {
-			const channel = 'n8n:engine-v2-execution-finished';
+			const channel = 'n8n:engine-v2-execution-finished:0';
 			const finished = { workflowId: 'wf-1', mode: 'production', status: 'completed' };
 			let eventService: EventService;
 
@@ -341,6 +347,17 @@ describe('EngineV2Module', () => {
 				await module.init();
 
 				expect(subscriber.subscribe).toHaveBeenCalledWith(channel);
+			});
+
+			it('does not count a finish from an instance on another Redis database', async () => {
+				mockInstance(InstanceSettings, { isLeader: true });
+				mockRedisConfig(2);
+				await module.init();
+
+				deliver(channel, JSON.stringify(finished));
+
+				expect(subscriber.subscribe).toHaveBeenCalledWith('n8n:engine-v2-execution-finished:2');
+				expect(eventService.emit).not.toHaveBeenCalled();
 			});
 
 			it('counts an execution that the data plane finished when this main is the leader', async () => {

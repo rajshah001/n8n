@@ -366,7 +366,7 @@ describe('Engine', () => {
 			onExecutionFinished?.(finished);
 
 			expect(publisher.publish).toHaveBeenCalledExactlyOnceWith(
-				expect.stringMatching(/:engine-v2-execution-finished$/),
+				expect.stringMatching(/:engine-v2-execution-finished:0$/),
 				JSON.stringify(finished),
 			);
 		});
