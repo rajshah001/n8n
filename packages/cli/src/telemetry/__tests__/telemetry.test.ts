@@ -1835,63 +1835,13 @@ describe('Telemetry', () => {
 			]);
 		});
 
-		test('should not buffer v2 runs or refusals when RudderStack is not initialized', () => {
+		test('should not buffer v2 runs when RudderStack is not initialized', () => {
 			// @ts-expect-error Assigning to private property
 			telemetry.rudderStack = undefined;
 
 			telemetry.trackEngineV2Execution({ workflowId: '1', mode: 'manual', status: 'completed' });
-			telemetry.trackEngineV2RunRefusal({ reason: 'ai_tool', mode: 'manual' });
 
 			expect(telemetry.getEngineV2CountsBuffer()).toEqual({});
-			expect(telemetry.getEngineV2RunRefusals()).toEqual([]);
-		});
-	});
-
-	describe('engine v2 run refusals', () => {
-		const refusalEvents = () =>
-			spyTrack.mock.calls.filter(
-				([event]) => event === TELEMETRY_EVENT.PLATFORM.ENGINE_V2_REFUSED_WORKFLOW_RUNS,
-			);
-
-		test('should send one event with a row for each reason and mode', () => {
-			const first = fakeTestSystemTime('2022-01-01 12:00:00');
-			telemetry.trackEngineV2RunRefusal({ reason: 'ai_tool', mode: 'production' });
-			telemetry.trackEngineV2RunRefusal({ reason: 'ai_tool', mode: 'manual' });
-			const last = fakeTestSystemTime('2022-01-01 12:30:00');
-			telemetry.trackEngineV2RunRefusal({ reason: 'ai_tool', mode: 'production' });
-
-			telemetry.flushBuffers();
-
-			const events = refusalEvents();
-			expect(events).toHaveLength(1);
-			const [event, properties] = events[0];
-			expect(event.getValidationError(properties)).toBeNull();
-			expect(properties).toEqual({
-				flush_reason: 'scheduled',
-				refusals: [
-					{
-						reason: 'ai_tool',
-						mode: 'production',
-						count: 2,
-						first: first.toISOString(),
-						last: last.toISOString(),
-					},
-					{
-						reason: 'ai_tool',
-						mode: 'manual',
-						count: 1,
-						first: first.toISOString(),
-						last: first.toISOString(),
-					},
-				],
-			});
-			expect(telemetry.getEngineV2RunRefusals()).toEqual([]);
-		});
-
-		test('should send no refusal event when there were no refusals', () => {
-			telemetry.flushBuffers();
-
-			expect(refusalEvents()).toHaveLength(0);
 		});
 	});
 

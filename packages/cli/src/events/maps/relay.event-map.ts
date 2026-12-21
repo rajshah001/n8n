@@ -178,13 +178,6 @@ export type ServiceAccountLoginFailureReason =
  */
 export type PolicyWriteOrigin = 'composed-save' | 'document-api';
 
-/** Why the engine v2 dispatcher refused a run before an execution existed. */
-export type EngineV2RunRefusalReason =
-	| 'engine_unavailable'
-	| 'ai_tool'
-	| 'pinned_start_node'
-	| 'trigger_credentials_from_request';
-
 export type SystemDeactivationReason =
 	| 'memory-guard'
 	| 'crash-recovery'
@@ -459,12 +452,6 @@ export type RelayEventMap = ModuleEventMap & {
 		workflowId: string;
 		mode: 'production' | 'manual';
 		status: 'completed' | 'failed' | 'cancelled';
-	};
-
-	/** The engine v2 dispatcher refused a run before an execution existed. */
-	'engine-v2-run-refused': {
-		reason: EngineV2RunRefusalReason;
-		mode: 'production' | 'manual';
 	};
 
 	'workflow-sharing-updated': {

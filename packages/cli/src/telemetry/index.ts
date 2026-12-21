@@ -30,7 +30,6 @@ import type {
 } from 'n8n-workflow';
 
 import { N8N_VERSION } from '@/constants';
-import type { EngineV2RunRefusalReason } from '@/events/maps/relay.event-map';
 import type { IExecutionTrackProperties } from '@/interfaces';
 import { License } from '@/license';
 import type { InternalApiClient } from '@/internal-api-client';
@@ -115,17 +114,6 @@ const ENGINE_V2_STATUS_KEYS = {
 	cancelled: 'canceled',
 } as const;
 
-type EngineV2RunRefusal = Pick<EngineV2RunRefusalRow, 'reason' | 'mode'>;
-
-/** One row for each reason and mode, sent as a list like `trigger_counts`. */
-interface EngineV2RunRefusalRow {
-	reason: EngineV2RunRefusalReason;
-	mode: 'production' | 'manual';
-	count: number;
-	first: Date;
-	last: Date;
-}
-
 interface IPublicApiInvocationProperties {
 	user_id: string;
 	/** Whether the caller is a person or a service account. */
@@ -199,9 +187,6 @@ export class Telemetry implements TelemetryTracker {
 
 	// No prototype, so every workflow id is an own key.
 	private engineV2ExecutionCountsBuffer: IEngineV2ExecutionsBuffer = Object.create(null);
-
-	/** Keyed by reason and mode. */
-	private engineV2RunRefusals = new Map<string, EngineV2RunRefusalRow>();
 
 	private publicApiInvocationsBuffer: IPublicApiInvocationsBuffer = {};
 
@@ -319,7 +304,6 @@ export class Telemetry implements TelemetryTracker {
 
 		this.flushWorkflowExecutionCounts(reason);
 		this.flushEngineV2ExecutionCounts(reason);
-		this.flushEngineV2RunRefusals(reason);
 		for (const flush of this.bufferFlushers) flush();
 		this.flushPublicApiInvocations();
 		this.flushInternalApiInvocations();
@@ -482,23 +466,6 @@ export class Telemetry implements TelemetryTracker {
 		this.engineV2ExecutionCountsBuffer = Object.create(null);
 	}
 
-	/** Sends one event with all refusals since the last flush, and none when there are none. */
-	private flushEngineV2RunRefusals(reason: FlushReason) {
-		if (this.engineV2RunRefusals.size === 0) return;
-
-		const refusals = [...this.engineV2RunRefusals.values()].map((row) => ({
-			...row,
-			first: row.first.toISOString(),
-			last: row.last.toISOString(),
-		}));
-		this.engineV2RunRefusals = new Map();
-
-		this.track(TELEMETRY_EVENT.PLATFORM.ENGINE_V2_REFUSED_WORKFLOW_RUNS, {
-			flush_reason: reason,
-			refusals,
-		});
-	}
-
 	/**
 	 * Counts an engine v2 run that ended. The v2 path does not run the hooks that
 	 * call `trackWorkflowExecution`, so its runs are counted here.
@@ -511,21 +478,6 @@ export class Telemetry implements TelemetryTracker {
 		const data = counts[key];
 		if (data) data.count++;
 		else counts[key] = { count: 1, first: new Date() };
-	}
-
-	/** Counts a run that the engine v2 dispatcher refused. One row for each reason and mode. */
-	trackEngineV2RunRefusal({ reason, mode }: EngineV2RunRefusal) {
-		if (!this.rudderStack) return;
-
-		const now = new Date();
-		const key = JSON.stringify([reason, mode]);
-		const row = this.engineV2RunRefusals.get(key);
-		if (row) {
-			row.count++;
-			row.last = now;
-		} else {
-			this.engineV2RunRefusals.set(key, { reason, mode, count: 1, first: now, last: now });
-		}
 	}
 
 	trackWorkflowExecution(properties: IExecutionTrackProperties) {
@@ -878,10 +830,6 @@ export class Telemetry implements TelemetryTracker {
 
 	getEngineV2CountsBuffer(): IEngineV2ExecutionsBuffer {
 		return this.engineV2ExecutionCountsBuffer;
-	}
-
-	getEngineV2RunRefusals(): EngineV2RunRefusalRow[] {
-		return [...this.engineV2RunRefusals.values()];
 	}
 
 	getPublicApiInvocationsBuffer(): IPublicApiInvocationsBuffer {

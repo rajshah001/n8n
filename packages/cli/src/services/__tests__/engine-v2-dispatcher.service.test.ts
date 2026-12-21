@@ -1,4 +1,3 @@
-import type { EventService } from '@n8n/backend-services';
 import { mockInstance } from '@n8n/backend-test-utils';
 import type { GlobalConfig } from '@n8n/config';
 import { UUID_V7_PATTERN } from '@n8n/constants';
@@ -189,7 +188,6 @@ describe('EngineV2Dispatcher', () => {
 	const payloadFiles = mock<EngineV2PayloadFiles>();
 	const manualRunPlanner = mock<EngineV2ManualRunPlanner>();
 	const nodeTypes = mock<NodeTypes>();
-	const eventService = mock<EventService>();
 	const lifecycleSubscriptions = mockInstance(EngineV2LifecycleSubscriptions);
 
 	let dispatcher: EngineV2Dispatcher;
@@ -219,7 +217,6 @@ describe('EngineV2Dispatcher', () => {
 				nodes: { errorTriggerType: ERROR_TRIGGER_TYPE },
 				executions: { timeout: -1, maxTimeout: 3600 },
 			}),
-			eventService,
 		);
 	});
 
@@ -941,65 +938,6 @@ describe('EngineV2Dispatcher', () => {
 
 				await expect(attempt).rejects.toThrow('Engine v2 cannot run a workflow as an AI tool yet.');
 				expect(manualRunPlanner.plan).not.toHaveBeenCalled();
-			});
-		});
-
-		describe('refusal telemetry', () => {
-			it.each([
-				{
-					reason: 'engine_unavailable',
-					mode: 'production',
-					data: () => {
-						proxy.isAvailable.mockReturnValue(false);
-						return webhookRunData();
-					},
-				},
-				{
-					reason: 'ai_tool',
-					mode: 'manual',
-					data: () =>
-						runData({
-							agentRequest: { query: { [SET_NODE.name]: 'do it' }, tool: { name: 'tool' } },
-						}),
-				},
-				{
-					reason: 'pinned_start_node',
-					mode: 'manual',
-					data: () =>
-						runData({
-							startNodes: [mock<StartNodeData>({ name: SET_NODE.name })],
-							pinData: { [SET_NODE.name]: [{ json: { pinned: true } }] },
-						}),
-				},
-				{
-					reason: 'trigger_credentials_from_request',
-					mode: 'production',
-					data: () =>
-						webhookRunData(undefined, {
-							workflowData: workflow({
-								nodes: [
-									{ ...WEBHOOK_TRIGGER, parameters: { authentication: 'n8nOAuth2' } },
-									SET_NODE,
-								],
-								connections: {},
-							}),
-						}),
-				},
-			])('reports a $mode run refused for $reason', async ({ reason, mode, data }) => {
-				await expect(dispatcher.start(data())).rejects.toThrow();
-
-				expect(eventService.emit).toHaveBeenCalledExactlyOnceWith('engine-v2-run-refused', {
-					reason,
-					mode,
-				});
-			});
-
-			it('reports no refusal when the data plane rejects the run', async () => {
-				proxy.startExecution.mockRejectedValueOnce(new Error('data plane down'));
-
-				await expect(dispatcher.start(webhookRunData())).rejects.toThrow('data plane down');
-
-				expect(eventService.emit).not.toHaveBeenCalled();
 			});
 		});
 

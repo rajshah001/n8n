@@ -376,7 +376,6 @@ export class TelemetryEventRelay extends EventRelay {
 			'first-workflow-data-loaded': (event) => this.firstWorkflowDataLoaded(event),
 			'workflow-post-execute': async (event) => await this.workflowPostExecute(event),
 			'engine-v2-execution-finished': (event) => this.telemetry.trackEngineV2Execution(event),
-			'engine-v2-run-refused': (event) => this.telemetry.trackEngineV2RunRefusal(event),
 			'user-changed-role': (event) => this.userChangedRole(event),
 			'user-retrieved-user': (event) => this.userRetrievedUser(event),
 			'user-retrieved-all-users': (event) => this.userRetrievedAllUsers(event),

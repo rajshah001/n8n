@@ -5799,19 +5799,6 @@ describe('TelemetryEventRelay', () => {
 			expect(telemetry.trackEngineV2Execution).toHaveBeenCalledExactlyOnceWith(event);
 			expect(telemetry.trackWorkflowExecution).not.toHaveBeenCalled();
 		});
-
-		it('should count a refusal on `engine-v2-run-refused` event', async () => {
-			const event: RelayEventMap['engine-v2-run-refused'] = {
-				reason: 'pinned_start_node',
-				mode: 'manual',
-			};
-
-			eventService.emit('engine-v2-run-refused', event);
-			await flushPromises();
-
-			expect(telemetry.trackEngineV2RunRefusal).toHaveBeenCalledExactlyOnceWith(event);
-			expect(telemetry.track).not.toHaveBeenCalled();
-		});
 	});
 
 	describe('email events', () => {
