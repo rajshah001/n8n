@@ -5,6 +5,7 @@ import {
 	PostHogClient,
 	TelemetryProxy,
 	type TelemetryTracker,
+	WorkflowVersionedSettingsService,
 } from '@n8n/backend-services';
 import { GlobalConfig } from '@n8n/config';
 import {
@@ -13,6 +14,7 @@ import {
 	WorkflowRepository,
 	UserRepository,
 	type UserKind,
+	type WorkflowCountByEngine,
 } from '@n8n/db';
 import { LOWEST_SHUTDOWN_PRIORITY, OnShutdown } from '@n8n/decorators';
 import { Container, Service } from '@n8n/di';
@@ -351,6 +353,7 @@ export class Telemetry implements TelemetryTracker {
 			...summarizeFootprint(await Container.get(InstanceRegistryProxyService).getAllInstances(), {
 				countWorkerPools: this.globalConfig.queue.workerPool.enabled,
 			}),
+			worker_pools_enabled: this.globalConfig.queue.workerPool.enabled,
 			...(await this.countWorkflowsByEngine()),
 		};
 
@@ -360,14 +363,28 @@ export class Telemetry implements TelemetryTracker {
 	/**
 	 * Workflow counts by engine, without archived workflows. Sent also when the
 	 * `engine-v2` module is off, because v2 workflows then fail and do not run on v1.
-	 * The query reads the engine from the workflow settings, so it does not need the module.
+	 * Active workflows count by the engine that production runs select, with the
+	 * same rule as `WorkflowVersionedSettingsService`. If the query fails, the
+	 * pulse packet is sent without the counts.
 	 */
-	private async countWorkflowsByEngine() {
-		return {
-			workflows_by_engine: await this.workflowRepository.getCountByEngine({
-				excludeArchived: true,
-			}),
-		};
+	private async countWorkflowsByEngine(): Promise<{
+		workflows_by_engine?: WorkflowCountByEngine;
+	}> {
+		const activeEngineFrom = Container.get(WorkflowVersionedSettingsService).isEnabled()
+			? 'activeVersion'
+			: 'workflow';
+
+		try {
+			return {
+				workflows_by_engine: await this.workflowRepository.getCountByEngine({
+					excludeArchived: true,
+					activeEngineFrom,
+				}),
+			};
+		} catch (error) {
+			this.logger.warn('Failed to count workflows by engine for the pulse packet', { error });
+			return {};
+		}
 	}
 
 	private flushPublicApiInvocations() {

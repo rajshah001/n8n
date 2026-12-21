@@ -4,6 +4,7 @@ import {
 	InstanceRegistryProxyService,
 	type PostHogClient,
 	TelemetryProxy,
+	WorkflowVersionedSettingsService,
 } from '@n8n/backend-services';
 import { mockInstance } from '@n8n/backend-test-utils';
 import type { GlobalConfig } from '@n8n/config';
@@ -1377,6 +1378,7 @@ describe('Telemetry', () => {
 	});
 
 	describe('sendPulsePacket', () => {
+		const logger = mock<Logger>();
 		const license = mock<License>({
 			getPlanName: () => 'enterprise',
 			getTriggerLimit: () => 400,
@@ -1395,7 +1397,7 @@ describe('Telemetry', () => {
 			mockPulsePacketSources();
 
 			pulseTelemetry = new Telemetry(
-				mock(),
+				logger,
 				mock<PostHogClient>(),
 				license,
 				instanceSettings,
@@ -1436,7 +1438,12 @@ describe('Telemetry', () => {
 					{ type: 'main', cpu: 2, memory_kib: 2048, version: '1.0.0', count: 1 },
 					{ type: 'worker', cpu: null, memory_kib: null, version: '1.0.0', count: 1 },
 				],
+				worker_pools_enabled: false,
 				workflows_by_engine: { total: { v1: 10, v2: 3 }, active: { v1: 4, v2: 2 } },
+			});
+			expect(workflowRepository.getCountByEngine).toHaveBeenCalledWith({
+				excludeArchived: true,
+				activeEngineFrom: 'activeVersion',
 			});
 		});
 
@@ -1453,23 +1460,45 @@ describe('Telemetry', () => {
 
 			expect(spyTrack).toHaveBeenCalledWith(
 				'pulse',
-				expect.objectContaining({ active_worker_pool_count: 0 }),
+				expect.objectContaining({ worker_pools_enabled: true, active_worker_pool_count: 0 }),
 			);
 		});
 
-		test('should count workflows by engine without archived ones, also when the engine-v2 module is off', async () => {
-			mockInstance(ModuleRegistry, { isActive: () => false });
+		test('should count active workflows by the engine in the workflow settings when the engine-v2 module is off', async () => {
+			mockInstance(WorkflowVersionedSettingsService, { isEnabled: () => false });
 			// @ts-expect-error Assigning to private property
 			pulseTelemetry.rudderStack = mockRudderStack;
 
 			await pulseTelemetry.sendPulsePacket();
 
-			expect(workflowRepository.getCountByEngine).toHaveBeenCalledWith({ excludeArchived: true });
+			expect(workflowRepository.getCountByEngine).toHaveBeenCalledWith({
+				excludeArchived: true,
+				activeEngineFrom: 'workflow',
+			});
 			expect(spyTrack).toHaveBeenCalledWith(
 				'pulse',
 				expect.objectContaining({
 					workflows_by_engine: { total: { v1: 10, v2: 3 }, active: { v1: 4, v2: 2 } },
 				}),
+			);
+		});
+
+		test('should send the other counters when the workflow count by engine fails', async () => {
+			const error = new Error('Query failed');
+			vi.mocked(workflowRepository.getCountByEngine).mockRejectedValueOnce(error);
+			// @ts-expect-error Assigning to private property
+			pulseTelemetry.rudderStack = mockRudderStack;
+
+			await pulseTelemetry.sendPulsePacket();
+
+			expect(spyTrack).toHaveBeenCalledTimes(1);
+			const [event, packet] = spyTrack.mock.calls[0];
+			expect(event).toBe('pulse');
+			expect(packet).toMatchObject({ plan_name_current: 'enterprise', usage: 7 });
+			expect(packet).not.toHaveProperty('workflows_by_engine');
+			expect(logger.warn).toHaveBeenCalledWith(
+				'Failed to count workflows by engine for the pulse packet',
+				{ error },
 			);
 		});
 
@@ -1989,6 +2018,7 @@ describe('Telemetry', () => {
 /** Registers the services the pulse packet reads its counters from. */
 const mockPulsePacketSources = () => {
 	mockInstance(ModuleRegistry, { isActive: () => false });
+	mockInstance(WorkflowVersionedSettingsService, { isEnabled: () => true });
 	mockInstance(InstanceRegistryProxyService, {
 		getAllInstances: async () => [
 			{
