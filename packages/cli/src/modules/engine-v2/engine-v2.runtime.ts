@@ -58,6 +58,12 @@ export interface EngineV2RuntimeOptions {
 	roles?: readonly EngineRole[];
 	/** Where the data plane metrics register. Without it, none register. */
 	metricsRegistry?: Registry;
+	/**
+	 * Counts finished executions for telemetry. Only the in-process data plane sets it.
+	 * A remote `n8n engine` process does not flush telemetry on a schedule and has
+	 * no control plane instance id, so it does not count.
+	 */
+	countFinishedExecutions?: boolean;
 }
 
 /**
@@ -169,6 +175,7 @@ export class EngineV2Runtime {
 		lifecycleEventSender,
 		workQueueFactory,
 		roles,
+		countFinishedExecutions,
 	}: EngineV2RuntimeOptions): void {
 		assert(this.dataSource, 'Engine v2 cannot start without a data source');
 
@@ -200,13 +207,17 @@ export class EngineV2Runtime {
 				orchestration: this.engineConfig.orchestrationConcurrency,
 				step: this.engineConfig.stepConcurrency,
 			},
-			// Telemetry counts every finished execution, also without Prometheus metrics.
-			instrumentation: {
-				wrapStores: (stores) => {
-					const reporting = emitFinishEvents(stores, this.eventService);
-					return metrics ? metrics.wrapStores(reporting) : reporting;
-				},
-			},
+			instrumentation:
+				metrics || countFinishedExecutions
+					? {
+							wrapStores: (stores) => {
+								const reporting = countFinishedExecutions
+									? emitFinishEvents(stores, this.eventService)
+									: stores;
+								return metrics ? metrics.wrapStores(reporting) : reporting;
+							},
+						}
+					: undefined,
 			retention,
 			externalDependencies: ({ executionStore, stepStore }) => ({
 				lifecycleEventCallback: lifecycleEventSender

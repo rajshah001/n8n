@@ -655,7 +655,11 @@ describe('EngineV2Runtime', () => {
 
 		it('runs the engine on queues, stores and a v1 step executor that record metrics when it has a registry', async () => {
 			const registry = new Registry();
-			const options = { ...initOptions(), metricsRegistry: registry };
+			const options = {
+				...initOptions(),
+				metricsRegistry: registry,
+				countFinishedExecutions: true,
+			};
 
 			await newRuntime().init(options);
 
@@ -698,7 +702,7 @@ describe('EngineV2Runtime', () => {
 		});
 
 		it('runs the engine on what it builds without a registry, with stores that only report finishes', async () => {
-			const options = initOptions();
+			const options = { ...initOptions(), countFinishedExecutions: true };
 
 			await newRuntime().init(options);
 
@@ -725,6 +729,12 @@ describe('EngineV2Runtime', () => {
 			expect(externalDependencies({ executionStore: {}, stepStore: {} }).v1StepExecutor).toBe(
 				mocks.v1StepExecutor,
 			);
+		});
+
+		it('does not count finished executions when the caller does not ask for it', async () => {
+			await newRuntime().init(initOptions());
+
+			expect(engineOptions().instrumentation).toBeUndefined();
 		});
 
 		it('registers the pool again when init runs after a rollback', async () => {

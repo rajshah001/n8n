@@ -90,6 +90,7 @@ export class EngineV2Module implements ModuleInterface {
 				lifecycleEventSender,
 				workQueueFactory: createInMemoryWorkQueueFactory(),
 				metricsRegistry,
+				countFinishedExecutions: true,
 			});
 		} else {
 			// The remote data plane publishes over Redis, so only the subscribing end

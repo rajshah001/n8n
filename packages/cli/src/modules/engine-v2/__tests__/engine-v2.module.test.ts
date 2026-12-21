@@ -159,6 +159,7 @@ describe('EngineV2Module', () => {
 				responseSender: expect.any(ExecutionChannelSender),
 				lifecycleEventSender: expect.any(LifecycleEventChannelSender),
 				workQueueFactory: expect.anything(),
+				countFinishedExecutions: true,
 			});
 		});
 
