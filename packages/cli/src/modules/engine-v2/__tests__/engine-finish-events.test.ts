@@ -1,4 +1,3 @@
-import type { EventService } from '@n8n/backend-services';
 import type { EngineStores, ExecutionStore } from '@n8n/engine';
 import { mock } from 'vitest-mock-extended';
 
@@ -10,10 +9,10 @@ describe('emitFinishEvents', () => {
 		workflowId: 'wf-1',
 		mode: 'production' as const,
 	};
-	const eventService = mock<EventService>();
+	const onFinished = vi.fn();
 	const store = mock<ExecutionStore>();
 	const executionStore = () =>
-		emitFinishEvents({ executionStore: store } as unknown as EngineStores, eventService)
+		emitFinishEvents({ executionStore: store } as unknown as EngineStores, onFinished)
 			.executionStore;
 
 	beforeEach(() => {
@@ -33,7 +32,7 @@ describe('emitFinishEvents', () => {
 
 		await expect(end()).resolves.toBe(ended);
 
-		expect(eventService.emit).toHaveBeenCalledExactlyOnceWith('engine-v2-execution-finished', {
+		expect(onFinished).toHaveBeenCalledExactlyOnceWith({
 			workflowId: 'wf-1',
 			mode: 'production',
 			status,
@@ -47,12 +46,12 @@ describe('emitFinishEvents', () => {
 		await executionStore().finishExecution('e1', 'failed');
 		await executionStore().cancelExecution('e1');
 
-		expect(eventService.emit).not.toHaveBeenCalled();
+		expect(onFinished).not.toHaveBeenCalled();
 	});
 
 	it('returns the result when a listener throws', async () => {
 		store.finishExecution.mockResolvedValue(ended);
-		eventService.emit.mockImplementation(() => {
+		onFinished.mockImplementation(() => {
 			throw new Error('listener failed');
 		});
 

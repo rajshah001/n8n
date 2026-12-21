@@ -1,9 +1,11 @@
 import { Logger } from '@n8n/backend-common';
+import { EventService } from '@n8n/backend-services';
 import { EngineConfig, ExecutionsConfig, PrometheusMetricsConfig } from '@n8n/config';
 import type { ModuleInterface } from '@n8n/decorators';
 import { BackendModule, OnShutdown } from '@n8n/decorators';
 import { Container } from '@n8n/di';
 import { UserError } from '@n8n/errors';
+import { InstanceSettings } from 'n8n-core';
 import { randomBytes } from 'node:crypto';
 
 /**
@@ -25,6 +27,8 @@ export class EngineV2Module implements ModuleInterface {
 	private channelPublisher?: { stop(): Promise<void> };
 
 	private channelSubscriber?: { stop(): Promise<void> };
+
+	private finishedExecutionSubscriber?: { stop(): Promise<void> };
 
 	async init() {
 		const engineConfig = Container.get(EngineConfig);
@@ -90,7 +94,8 @@ export class EngineV2Module implements ModuleInterface {
 				lifecycleEventSender,
 				workQueueFactory: createInMemoryWorkQueueFactory(),
 				metricsRegistry,
-				countFinishedExecutions: true,
+				onExecutionFinished: (finished) =>
+					Container.get(EventService).emit('engine-v2-execution-finished', finished),
 			});
 		} else {
 			// The remote data plane publishes over Redis, so only the subscribing end
@@ -115,6 +120,7 @@ export class EngineV2Module implements ModuleInterface {
 			Container.get(EngineV2LifecycleSubscriptions).useReceiver(
 				new ExecutionChannelReceiver(subscriber, createLifecycleEventCodec(logger), logger),
 			);
+			await this.countRemoteFinishedExecutions(logger);
 		}
 
 		const { EngineDataPlaneClient } = await import('./engine-data-plane-client.js');
@@ -123,6 +129,25 @@ export class EngineV2Module implements ModuleInterface {
 		);
 		Container.get(EngineDataPlaneProxyService).registerProvider(
 			Container.get(EngineDataPlaneClient),
+		);
+	}
+
+	/**
+	 * The `n8n engine` process has no instance id for telemetry, so it publishes
+	 * each finished execution and this main counts it. Every main receives the
+	 * message, so only the leader counts it.
+	 */
+	private async countRemoteFinishedExecutions(logger: Logger) {
+		const { startFinishedExecutionSubscriber } = await import(
+			'./execution-channel/redis-execution-channel.js'
+		);
+		const instanceSettings = Container.get(InstanceSettings);
+		const eventService = Container.get(EventService);
+		this.finishedExecutionSubscriber = await startFinishedExecutionSubscriber(
+			logger,
+			(finished) => {
+				if (instanceSettings.isLeader) eventService.emit('engine-v2-execution-finished', finished);
+			},
 		);
 	}
 
@@ -172,7 +197,11 @@ export class EngineV2Module implements ModuleInterface {
 		} finally {
 			// After the engine, so a final response still has somewhere to go.
 			// A failed runtime shutdown must still release both endpoints.
-			await Promise.all([this.channelPublisher?.stop(), this.channelSubscriber?.stop()]);
+			await Promise.all([
+				this.channelPublisher?.stop(),
+				this.channelSubscriber?.stop(),
+				this.finishedExecutionSubscriber?.stop(),
+			]);
 		}
 
 		// After the engine, so a step that still runs can resolve credentials.

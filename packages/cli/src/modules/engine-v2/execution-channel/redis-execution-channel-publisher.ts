@@ -27,16 +27,21 @@ export class RedisExecutionChannelPublisher implements ExecutionChannelPublisher
 	) {}
 
 	publish(topic: ExecutionChannelTopic, executionId: string, frame: string): void {
+		this.send(this.getChannelName(topic, executionId), frame, { topic, executionId });
+	}
+
+	/** Publishes to a channel of the whole instance, not of one execution. */
+	publishToChannel(channel: string, message: string): void {
+		this.send(channel, message, { channel });
+	}
+
+	private send(channel: string, message: string, context: Record<string, string>): void {
 		if (this.stopped) return;
 
 		const publishTask: Promise<unknown> = this.publisher
-			.publish(this.getChannelName(topic, executionId), frame)
+			.publish(channel, message)
 			.catch((error: unknown) => {
-				this.logger.error('Failed to publish to the execution channel', {
-					topic,
-					executionId,
-					error,
-				});
+				this.logger.error('Failed to publish to the execution channel', { ...context, error });
 			})
 			.finally(() => this.inFlightPublishes.delete(publishTask));
 		this.inFlightPublishes.add(publishTask);

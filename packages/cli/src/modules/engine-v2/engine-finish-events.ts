@@ -1,28 +1,30 @@
-import type { EventService } from '@n8n/backend-services';
 import type { EndedExecution, EngineStores, ExecutionStore } from '@n8n/engine';
 
-type FinishStatus = 'completed' | 'failed' | 'cancelled';
+/** One finished engine v2 execution, as telemetry counts it. */
+export type FinishedExecution = {
+	workflowId: string;
+	mode: 'production' | 'manual';
+	status: 'completed' | 'failed' | 'cancelled';
+};
 
 /**
- * Returns stores whose execution store emits `engine-v2-execution-finished`
- * for each execution it ends. Only the write that wins the compare-and-set
- * returns a result, so every finished execution emits once. It relies on the
- * `ExecutionStore` contract that only `finishExecution` and `cancelExecution`
- * end an execution.
+ * Returns stores whose execution store calls `onFinished` for each execution
+ * it ends. Only the write that wins the compare-and-set returns a result, so
+ * every finished execution reports once. It relies on the `ExecutionStore`
+ * contract that only `finishExecution` and `cancelExecution` end an execution.
  *
- * The emit must not break the engine: an error from a listener is ignored.
+ * The report must not break the engine: an error from `onFinished` is ignored.
  */
-export function emitFinishEvents(stores: EngineStores, eventService: EventService): EngineStores {
+export function emitFinishEvents(
+	stores: EngineStores,
+	onFinished: (finished: FinishedExecution) => void,
+): EngineStores {
 	const store = stores.executionStore;
 
-	const emit = (ended: EndedExecution | null, status: FinishStatus) => {
+	const report = (ended: EndedExecution | null, status: FinishedExecution['status']) => {
 		if (!ended) return;
 		try {
-			eventService.emit('engine-v2-execution-finished', {
-				workflowId: ended.workflowId,
-				mode: ended.mode,
-				status,
-			});
+			onFinished({ workflowId: ended.workflowId, mode: ended.mode, status });
 		} catch {
 			// Telemetry must not change the result of the write.
 		}
@@ -30,12 +32,12 @@ export function emitFinishEvents(stores: EngineStores, eventService: EventServic
 
 	const finishExecution: ExecutionStore['finishExecution'] = async (id, status) => {
 		const result = await store.finishExecution(id, status);
-		emit(result, status);
+		report(result, status);
 		return result;
 	};
 	const cancelExecution: ExecutionStore['cancelExecution'] = async (id) => {
 		const result = await store.cancelExecution(id);
-		emit(result, 'cancelled');
+		report(result, 'cancelled');
 		return result;
 	};
 	const executionStore = new Proxy(store, {

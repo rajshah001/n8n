@@ -83,7 +83,7 @@ export class Engine extends BaseCommand<z.infer<typeof flagsSchema>> {
 
 		// The control plane runs in another process, so the execution channel uses Redis.
 		const logger = this.logger.scoped('engine-v2');
-		const { createRedisExecutionChannelPublisher } = await import(
+		const { createFinishedExecutionPublisher, createRedisExecutionChannelPublisher } = await import(
 			'@/modules/engine-v2/execution-channel/redis-execution-channel.js'
 		);
 		const { ExecutionChannelSender } = await import(
@@ -123,6 +123,8 @@ export class Engine extends BaseCommand<z.infer<typeof flagsSchema>> {
 			workQueueFactory,
 			roles,
 			metricsRegistry,
+			// This process has no instance id for telemetry, so the main counts the finish.
+			onExecutionFinished: await createFinishedExecutionPublisher(publisher),
 		});
 
 		if (runsSteps) await Container.get(LoadNodesAndCredentials).postProcessLoaders();

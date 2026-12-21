@@ -20,7 +20,7 @@ import { mock } from 'vitest-mock-extended';
 
 import type { CredentialTypes } from '@/credential-types';
 import type { CredentialsHelper } from '@/credentials-helper';
-import type { EventService, NodeTypesProxy } from '@n8n/backend-services';
+import type { NodeTypesProxy } from '@n8n/backend-services';
 
 import type { EngineAdditionalDataBuilder } from '../engine-additional-data';
 import type { EngineControlPlaneTransport } from '../control-plane/engine-control-plane-transport';
@@ -155,7 +155,7 @@ describe('EngineV2Runtime', () => {
 	const credentialTypes = mock<CredentialTypes>();
 	const additionalDataBuilder = mock<EngineAdditionalDataBuilder>();
 	const binaryDataService = mock<BinaryDataService>();
-	const eventService = mock<EventService>();
+	const onExecutionFinished = vi.fn();
 
 	// `@n8n/engine` is mocked below, so the senders and queues are stand-ins too.
 	const initOptions = () => ({
@@ -190,7 +190,6 @@ describe('EngineV2Runtime', () => {
 			additionalDataBuilder,
 			binaryDataService,
 			mock<PrometheusMetricsConfig>({ prefix: 'n8n_', includeDbPoolMetrics: true, ...metrics }),
-			eventService,
 		);
 
 	const stepContext = {
@@ -658,7 +657,7 @@ describe('EngineV2Runtime', () => {
 			const options = {
 				...initOptions(),
 				metricsRegistry: registry,
-				countFinishedExecutions: true,
+				onExecutionFinished,
 			};
 
 			await newRuntime().init(options);
@@ -683,7 +682,7 @@ describe('EngineV2Runtime', () => {
 				'n8n_engine_executions_finished_total{status="completed"} 1',
 			);
 			// The metrics wrap the telemetry wrapper, so both see the finish.
-			expect(eventService.emit).toHaveBeenCalledWith('engine-v2-execution-finished', {
+			expect(onExecutionFinished).toHaveBeenCalledWith({
 				workflowId: 'wf-1',
 				mode: 'production',
 				status: 'completed',
@@ -702,7 +701,7 @@ describe('EngineV2Runtime', () => {
 		});
 
 		it('runs the engine on what it builds without a registry, with stores that only report finishes', async () => {
-			const options = { ...initOptions(), countFinishedExecutions: true };
+			const options = { ...initOptions(), onExecutionFinished };
 
 			await newRuntime().init(options);
 
@@ -721,7 +720,7 @@ describe('EngineV2Runtime', () => {
 				executionStore: { finishExecution: (id: string, status: string) => Promise<unknown> };
 			};
 			await stores.executionStore.finishExecution('e1', 'failed');
-			expect(eventService.emit).toHaveBeenCalledWith('engine-v2-execution-finished', {
+			expect(onExecutionFinished).toHaveBeenCalledWith({
 				workflowId: 'wf-1',
 				mode: 'manual',
 				status: 'failed',

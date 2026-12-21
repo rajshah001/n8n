@@ -351,7 +351,24 @@ describe('Engine', () => {
 				lifecycleEventSender: expect.any(LifecycleEventChannelSender),
 				workQueueFactory: expect.anything(),
 				roles: expect.anything(),
+				onExecutionFinished: expect.any(Function),
 			});
+		});
+
+		it('publishes each finished execution on the channel of the whole instance, for the main to count', async () => {
+			publisher.publish.mockResolvedValue(1);
+			await createEngine().init();
+			const onExecutionFinished = vi
+				.mocked(runtime.init)
+				.mock.calls.at(-1)?.[0].onExecutionFinished;
+			const finished = { workflowId: 'wf-1', mode: 'manual', status: 'failed' } as const;
+
+			onExecutionFinished?.(finished);
+
+			expect(publisher.publish).toHaveBeenCalledExactlyOnceWith(
+				expect.stringMatching(/:engine-v2-execution-finished$/),
+				JSON.stringify(finished),
+			);
 		});
 
 		it('publishes work queue messages on the execution channel connection', async () => {

@@ -446,7 +446,8 @@ export type RelayEventMap = ModuleEventMap & {
 	/**
 	 * An engine v2 execution ended. The v2 path does not run the
 	 * `workflow-post-execute` hooks, so this event counts its runs. Emitted
-	 * once for each execution, by the process that runs the data plane.
+	 * once for each execution, by the main that runs the data plane in process
+	 * or, in remote mode, by the leader main.
 	 */
 	'engine-v2-execution-finished': {
 		workflowId: string;

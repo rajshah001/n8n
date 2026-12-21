@@ -8,7 +8,8 @@ import { mock } from 'vitest-mock-extended';
 
 import { EngineDataPlaneProxyService } from '@/services/engine-data-plane-proxy.service';
 import { EngineV2WebhookResponseRegistry } from '@/modules/engine-v2/webhook-response/webhook-response-registry.service';
-import { RedisClientService } from '@n8n/backend-services';
+import { EventService, RedisClientService } from '@n8n/backend-services';
+import { InstanceSettings } from 'n8n-core';
 
 import { EngineControlPlaneServer } from '../control-plane/engine-control-plane-server';
 import { EngineDataPlaneClient } from '../engine-data-plane-client';
@@ -159,7 +160,7 @@ describe('EngineV2Module', () => {
 				responseSender: expect.any(ExecutionChannelSender),
 				lifecycleEventSender: expect.any(LifecycleEventChannelSender),
 				workQueueFactory: expect.anything(),
-				countFinishedExecutions: true,
+				onExecutionFinished: expect.any(Function),
 			});
 		});
 
@@ -258,7 +259,6 @@ describe('EngineV2Module', () => {
 			await module.init();
 
 			expect(controlPlaneServer.start).toHaveBeenCalled();
-			expect(redisClientService.createClient).toHaveBeenCalledTimes(1);
 			expect(runtime.init).not.toHaveBeenCalled();
 		});
 
@@ -280,7 +280,6 @@ describe('EngineV2Module', () => {
 		it('receives responses over Redis', async () => {
 			await module.init();
 
-			expect(redisClientService.createClient).toHaveBeenCalledTimes(1);
 			expect(redisClientService.createClient).toHaveBeenCalledWith({ type: 'subscriber(n8n)' });
 			expect(subscriber.on).toHaveBeenCalledWith('message', expect.any(Function));
 			expect(webhookResponseRegistry.useReceiver).toHaveBeenCalledWith(
@@ -296,10 +295,7 @@ describe('EngineV2Module', () => {
 			expect(receiver).toBeInstanceOf(ExecutionChannelReceiver);
 			await receiver.receive('exec-1', vi.fn());
 
-			expect(redisClientService.createClient).toHaveBeenCalledTimes(1);
-			expect(subscriber.subscribe).toHaveBeenCalledExactlyOnceWith(
-				'n8n:engine-v2-lifecycle:exec-1',
-			);
+			expect(subscriber.subscribe).toHaveBeenCalledWith('n8n:engine-v2-lifecycle:exec-1');
 		});
 
 		it('keeps the Redis channel name of execution responses', async () => {
@@ -309,9 +305,7 @@ describe('EngineV2Module', () => {
 
 			await receiver.receive('exec-1', vi.fn());
 
-			expect(subscriber.subscribe).toHaveBeenCalledExactlyOnceWith(
-				'n8n:engine-v2-responses:exec-1',
-			);
+			expect(subscriber.subscribe).toHaveBeenCalledWith('n8n:engine-v2-responses:exec-1');
 		});
 
 		it('releases the Redis client when the channel subscriber fails to start', async () => {
@@ -323,6 +317,63 @@ describe('EngineV2Module', () => {
 
 			expect(subscriber.disconnect).toHaveBeenCalledTimes(1);
 			expect(webhookResponseRegistry.useReceiver).not.toHaveBeenCalled();
+		});
+
+		describe('finished executions', () => {
+			const channel = 'n8n:engine-v2-execution-finished';
+			const finished = { workflowId: 'wf-1', mode: 'production', status: 'completed' };
+			let eventService: EventService;
+
+			/** The message handler of the finished execution connection, the second one. */
+			const deliver = (messageChannel: string, message: string) => {
+				const handlers = vi
+					.mocked(subscriber.on)
+					.mock.calls.filter(([event]) => event === 'message')
+					.map(([, handler]) => handler as (channel: string, message: string) => void);
+				handlers[1](messageChannel, message);
+			};
+
+			beforeEach(() => {
+				eventService = mockInstance(EventService);
+			});
+
+			it('subscribes to the channel of the whole instance', async () => {
+				await module.init();
+
+				expect(subscriber.subscribe).toHaveBeenCalledWith(channel);
+			});
+
+			it('counts an execution that the data plane finished when this main is the leader', async () => {
+				mockInstance(InstanceSettings, { isLeader: true });
+				await module.init();
+
+				deliver(channel, JSON.stringify(finished));
+
+				expect(eventService.emit).toHaveBeenCalledExactlyOnceWith(
+					'engine-v2-execution-finished',
+					finished,
+				);
+			});
+
+			it('does not count on a follower, so each execution counts once', async () => {
+				mockInstance(InstanceSettings, { isLeader: false });
+				await module.init();
+
+				deliver(channel, JSON.stringify(finished));
+
+				expect(eventService.emit).not.toHaveBeenCalled();
+			});
+
+			it('ignores a malformed message and other channels', async () => {
+				mockInstance(InstanceSettings, { isLeader: true });
+				await module.init();
+
+				deliver(channel, '{not json');
+				deliver(channel, JSON.stringify({ ...finished, status: 'crashed' }));
+				deliver('n8n:other', JSON.stringify(finished));
+
+				expect(eventService.emit).not.toHaveBeenCalled();
+			});
 		});
 
 		it('refuses to start without a shared secret', async () => {
@@ -359,7 +410,8 @@ describe('EngineV2Module', () => {
 
 			await module.shutdown();
 
-			expect(subscriber.disconnect).toHaveBeenCalledTimes(1);
+			// The execution channel and the finished execution channel.
+			expect(subscriber.disconnect).toHaveBeenCalledTimes(2);
 			expect(controlPlaneServer.stop).toHaveBeenCalled();
 			expect(runtime.shutdown).not.toHaveBeenCalled();
 		});

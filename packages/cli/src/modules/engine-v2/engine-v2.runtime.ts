@@ -34,14 +34,14 @@ import type { Registry } from 'prom-client';
 
 import { CredentialTypes } from '@/credential-types';
 import { CredentialsHelper } from '@/credentials-helper';
-import { EventService, NodeTypesProxy } from '@n8n/backend-services';
+import { NodeTypesProxy } from '@n8n/backend-services';
 
 import { EngineAdditionalDataBuilder } from './engine-additional-data';
 import { EngineControlPlaneTransport } from './control-plane/engine-control-plane-transport';
 import { EngineCredentialsClient } from './credentials/engine-credentials-client';
 import { createErrorWorkflowResolver } from './workflow-resolve/engine-error-workflow-resolver';
 import { EngineWorkflowResolveClient } from './workflow-resolve/engine-workflow-resolve-client';
-import { emitFinishEvents } from './engine-finish-events';
+import { emitFinishEvents, type FinishedExecution } from './engine-finish-events';
 import type { EngineMetrics } from './engine-metrics';
 import { EngineMtls } from './engine-mtls';
 import { RemoteCredentialsHelper } from './credentials/remote-credentials-helper';
@@ -58,12 +58,8 @@ export interface EngineV2RuntimeOptions {
 	roles?: readonly EngineRole[];
 	/** Where the data plane metrics register. Without it, none register. */
 	metricsRegistry?: Registry;
-	/**
-	 * Counts finished executions for telemetry. Only the in-process data plane sets it.
-	 * A remote `n8n engine` process does not flush telemetry on a schedule and has
-	 * no control plane instance id, so it does not count.
-	 */
-	countFinishedExecutions?: boolean;
+	/** Receives each finished execution, so the control plane can count it for telemetry. */
+	onExecutionFinished?: (finished: FinishedExecution) => void;
 }
 
 /**
@@ -110,7 +106,6 @@ export class EngineV2Runtime {
 		private readonly additionalDataBuilder: EngineAdditionalDataBuilder,
 		private readonly binaryDataService: BinaryDataService,
 		private readonly metricsConfig: PrometheusMetricsConfig,
-		private readonly eventService: EventService,
 	) {
 		this.logger = this.logger.scoped('engine-v2');
 		this.dataTablesHttp = transport.forScope('data-tables:use');
@@ -175,7 +170,7 @@ export class EngineV2Runtime {
 		lifecycleEventSender,
 		workQueueFactory,
 		roles,
-		countFinishedExecutions,
+		onExecutionFinished,
 	}: EngineV2RuntimeOptions): void {
 		assert(this.dataSource, 'Engine v2 cannot start without a data source');
 
@@ -208,11 +203,11 @@ export class EngineV2Runtime {
 				step: this.engineConfig.stepConcurrency,
 			},
 			instrumentation:
-				metrics || countFinishedExecutions
+				metrics || onExecutionFinished
 					? {
 							wrapStores: (stores) => {
-								const reporting = countFinishedExecutions
-									? emitFinishEvents(stores, this.eventService)
+								const reporting = onExecutionFinished
+									? emitFinishEvents(stores, onExecutionFinished)
 									: stores;
 								return metrics ? metrics.wrapStores(reporting) : reporting;
 							},
