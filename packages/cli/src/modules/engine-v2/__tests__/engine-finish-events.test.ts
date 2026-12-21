@@ -21,9 +21,12 @@ describe('emitFinishEvents', () => {
 	});
 
 	it.each([
-		{ status: 'completed', end: () => executionStore().finishExecution('e1', 'completed') },
-		{ status: 'failed', end: () => executionStore().finishExecution('e1', 'failed') },
-		{ status: 'cancelled', end: () => executionStore().cancelExecution('e1') },
+		{
+			status: 'completed',
+			end: async () => await executionStore().finishExecution('e1', 'completed'),
+		},
+		{ status: 'failed', end: async () => await executionStore().finishExecution('e1', 'failed') },
+		{ status: 'cancelled', end: async () => await executionStore().cancelExecution('e1') },
 	] as const)('emits one event for a $status execution', async ({ status, end }) => {
 		store.finishExecution.mockResolvedValue(ended);
 		store.cancelExecution.mockResolvedValue(ended);
