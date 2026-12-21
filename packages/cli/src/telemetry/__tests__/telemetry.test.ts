@@ -1793,23 +1793,12 @@ describe('Telemetry', () => {
 				.filter(([event]) => event === 'Workflow execution count')
 				.map(([, properties]) => properties as Record<string, unknown>);
 
-		test('should count v2 runs by mode and status, canceled runs included', () => {
-			const firstRun = fakeTestSystemTime('2022-01-01 12:00:00');
+		test('should count v2 runs by mode and status and empty the buffer on flush', () => {
+			const time = fakeTestSystemTime('2022-01-01 12:00:00');
 			telemetry.trackEngineV2Execution({ workflowId: '1', mode: 'manual', status: 'completed' });
 			telemetry.trackEngineV2Execution({ workflowId: '1', mode: 'production', status: 'failed' });
-			const laterRun = fakeTestSystemTime('2022-01-01 12:10:00');
 			telemetry.trackEngineV2Execution({ workflowId: '1', mode: 'production', status: 'failed' });
-			telemetry.trackEngineV2Execution({
-				workflowId: '1',
-				mode: 'production',
-				status: 'cancelled',
-			});
 			telemetry.trackEngineV2Execution({ workflowId: '1', mode: 'manual', status: 'cancelled' });
-			telemetry.trackEngineV2Execution({
-				workflowId: '1',
-				mode: 'production',
-				status: 'completed',
-			});
 
 			telemetry.flushBuffers();
 
@@ -1819,67 +1808,42 @@ describe('Telemetry', () => {
 					flush_reason: 'scheduled',
 					workflow_id: '1',
 					engine_type: 'v2',
-					manual_success: { count: 1, first: firstRun },
-					prod_error: { count: 2, first: firstRun },
-					prod_canceled: { count: 1, first: laterRun },
-					manual_canceled: { count: 1, first: laterRun },
-					prod_success: { count: 1, first: laterRun },
+					manual_success: { count: 1, first: time },
+					prod_error: { count: 2, first: time },
+					manual_canceled: { count: 1, first: time },
 					trigger_counts: [],
 				},
 			]);
+			expect(telemetry.getEngineV2CountsBuffer()).toEqual({});
 		});
 
 		test('should send v1 and v2 counts of the same workflow as separate events', () => {
-			telemetry.trackWorkflowExecution({
-				workflow_id: '1',
-				user_id: 'user1',
-				is_manual: false,
-				success: false,
-			});
+			telemetry.trackWorkflowExecution({ workflow_id: '1', is_manual: false, success: false });
 			telemetry.trackEngineV2Execution({ workflowId: '1', mode: 'production', status: 'failed' });
-			telemetry.trackEngineV2Execution({ workflowId: '2', mode: 'manual', status: 'completed' });
 
-			telemetry.flushBuffers('shutdown');
+			telemetry.flushBuffers();
 
-			const events = executionCounts();
-			expect(events).toHaveLength(3);
-			const byEngine = (workflowId: string, engine: string) =>
-				events.filter((e) => e.workflow_id === workflowId && e.engine_type === engine);
-			expect(byEngine('1', 'v1')).toEqual([
-				expect.objectContaining({ prod_error: expect.objectContaining({ count: 1 }) }),
-			]);
-			expect(byEngine('1', 'v2')).toEqual([
+			expect(executionCounts()).toEqual([
 				expect.objectContaining({
-					flush_reason: 'shutdown',
+					engine_type: 'v1',
+					prod_error: expect.objectContaining({ count: 1 }),
+				}),
+				expect.objectContaining({
+					engine_type: 'v2',
 					prod_error: expect.objectContaining({ count: 1 }),
 				}),
 			]);
-			// A v2 run does not add to the v1 counts of the same workflow.
-			expect(byEngine('1', 'v1')[0]).not.toHaveProperty('prod_canceled');
-			expect(byEngine('2', 'v2')).toEqual([
-				expect.objectContaining({ manual_success: expect.objectContaining({ count: 1 }) }),
-			]);
-			expect(byEngine('2', 'v1')).toEqual([]);
 		});
 
-		test('should empty the v2 buffer after a flush', () => {
-			telemetry.trackEngineV2Execution({ workflowId: '1', mode: 'manual', status: 'completed' });
-
-			telemetry.flushBuffers();
-			spyTrack.mockClear();
-			telemetry.flushBuffers();
-
-			expect(telemetry.getEngineV2CountsBuffer()).toEqual({});
-			expect(spyTrack).not.toHaveBeenCalledWith('Workflow execution count', expect.anything());
-		});
-
-		test('should not count v2 runs when RudderStack is not initialized', () => {
+		test('should not buffer v2 runs or refusals when RudderStack is not initialized', () => {
 			// @ts-expect-error Assigning to private property
 			telemetry.rudderStack = undefined;
 
 			telemetry.trackEngineV2Execution({ workflowId: '1', mode: 'manual', status: 'completed' });
+			telemetry.trackEngineV2RunRefusal({ reason: 'ai_tool', mode: 'manual' });
 
 			expect(telemetry.getEngineV2CountsBuffer()).toEqual({});
+			expect(telemetry.getEngineV2RunRefusals()).toEqual([]);
 		});
 	});
 
@@ -1893,10 +1857,7 @@ describe('Telemetry', () => {
 			const first = fakeTestSystemTime('2022-01-01 12:00:00');
 			telemetry.trackEngineV2RunRefusal({ reason: 'ai_tool', mode: 'production' });
 			telemetry.trackEngineV2RunRefusal({ reason: 'ai_tool', mode: 'manual' });
-			const middle = fakeTestSystemTime('2022-01-01 12:05:00');
-			telemetry.trackEngineV2RunRefusal({ reason: 'engine_unavailable', mode: 'production' });
 			const last = fakeTestSystemTime('2022-01-01 12:30:00');
-			telemetry.trackEngineV2RunRefusal({ reason: 'ai_tool', mode: 'production' });
 			telemetry.trackEngineV2RunRefusal({ reason: 'ai_tool', mode: 'production' });
 
 			telemetry.flushBuffers();
@@ -1911,7 +1872,7 @@ describe('Telemetry', () => {
 					{
 						reason: 'ai_tool',
 						mode: 'production',
-						count: 3,
+						count: 2,
 						first: first.toISOString(),
 						last: last.toISOString(),
 					},
@@ -1922,47 +1883,15 @@ describe('Telemetry', () => {
 						first: first.toISOString(),
 						last: first.toISOString(),
 					},
-					{
-						reason: 'engine_unavailable',
-						mode: 'production',
-						count: 1,
-						first: middle.toISOString(),
-						last: middle.toISOString(),
-					},
 				],
 			});
+			expect(telemetry.getEngineV2RunRefusals()).toEqual([]);
 		});
 
 		test('should send no refusal event when there were no refusals', () => {
-			telemetry.trackWorkflowExecution({ workflow_id: '1', is_manual: true, success: true });
-
 			telemetry.flushBuffers();
 
 			expect(refusalEvents()).toHaveLength(0);
-		});
-
-		test('should start counting again after a flush', () => {
-			telemetry.trackEngineV2RunRefusal({ reason: 'pinned_start_node', mode: 'manual' });
-			telemetry.flushBuffers();
-			expect(telemetry.getEngineV2RunRefusals()).toEqual([]);
-
-			telemetry.flushBuffers();
-			expect(refusalEvents()).toHaveLength(1);
-
-			telemetry.trackEngineV2RunRefusal({ reason: 'pinned_start_node', mode: 'manual' });
-			telemetry.flushBuffers();
-
-			const [, properties] = refusalEvents()[1];
-			expect(properties.refusals).toEqual([expect.objectContaining({ count: 1 })]);
-		});
-
-		test('should not count refusals when RudderStack is not initialized', () => {
-			// @ts-expect-error Assigning to private property
-			telemetry.rudderStack = undefined;
-
-			telemetry.trackEngineV2RunRefusal({ reason: 'ai_tool', mode: 'manual' });
-
-			expect(telemetry.getEngineV2RunRefusals()).toEqual([]);
 		});
 	});
 

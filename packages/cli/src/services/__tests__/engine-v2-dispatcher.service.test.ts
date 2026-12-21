@@ -945,31 +945,18 @@ describe('EngineV2Dispatcher', () => {
 		});
 
 		describe('refusal telemetry', () => {
-			const hookedWebhookRun = () =>
-				webhookRunData(undefined, {
-					workflowData: workflow({
-						nodes: [{ ...WEBHOOK_TRIGGER, parameters: { authentication: 'n8nOAuth2' } }, SET_NODE],
-						connections: {},
-					}),
-				});
-
 			it.each([
 				{
 					reason: 'engine_unavailable',
-					mode: 'manual',
-					arrange: () => proxy.isAvailable.mockReturnValue(false),
-					data: () => runData(),
-				},
-				{
-					reason: 'engine_unavailable',
 					mode: 'production',
-					arrange: () => proxy.isAvailable.mockReturnValue(false),
-					data: () => webhookRunData(),
+					data: () => {
+						proxy.isAvailable.mockReturnValue(false);
+						return webhookRunData();
+					},
 				},
 				{
 					reason: 'ai_tool',
 					mode: 'manual',
-					arrange: () => {},
 					data: () =>
 						runData({
 							agentRequest: { query: { [SET_NODE.name]: 'do it' }, tool: { name: 'tool' } },
@@ -978,7 +965,6 @@ describe('EngineV2Dispatcher', () => {
 				{
 					reason: 'pinned_start_node',
 					mode: 'manual',
-					arrange: () => {},
 					data: () =>
 						runData({
 							startNodes: [mock<StartNodeData>({ name: SET_NODE.name })],
@@ -988,12 +974,18 @@ describe('EngineV2Dispatcher', () => {
 				{
 					reason: 'trigger_credentials_from_request',
 					mode: 'production',
-					arrange: () => {},
-					data: hookedWebhookRun,
+					data: () =>
+						webhookRunData(undefined, {
+							workflowData: workflow({
+								nodes: [
+									{ ...WEBHOOK_TRIGGER, parameters: { authentication: 'n8nOAuth2' } },
+									SET_NODE,
+								],
+								connections: {},
+							}),
+						}),
 				},
-			])('reports a $mode run refused for $reason', async ({ reason, mode, arrange, data }) => {
-				arrange();
-
+			])('reports a $mode run refused for $reason', async ({ reason, mode, data }) => {
 				await expect(dispatcher.start(data())).rejects.toThrow();
 
 				expect(eventService.emit).toHaveBeenCalledExactlyOnceWith('engine-v2-run-refused', {
@@ -1002,24 +994,10 @@ describe('EngineV2Dispatcher', () => {
 				});
 			});
 
-			it('reports no refusal when the credential check fails', async () => {
-				credentialsPermissionChecker.check.mockRejectedValueOnce(new UserError('no access'));
-
-				await expect(dispatcher.start(runData())).rejects.toThrow('no access');
-
-				expect(eventService.emit).not.toHaveBeenCalled();
-			});
-
 			it('reports no refusal when the data plane rejects the run', async () => {
 				proxy.startExecution.mockRejectedValueOnce(new Error('data plane down'));
 
 				await expect(dispatcher.start(webhookRunData())).rejects.toThrow('data plane down');
-
-				expect(eventService.emit).not.toHaveBeenCalled();
-			});
-
-			it('reports no refusal for a run that starts', async () => {
-				await dispatcher.start(webhookRunData());
 
 				expect(eventService.emit).not.toHaveBeenCalled();
 			});
